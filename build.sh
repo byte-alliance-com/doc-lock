@@ -7,11 +7,12 @@
 #   ./build.sh            build the app
 #   ./build.sh install    build, then copy it to /Applications
 #   ./build.sh dist       build a notarized build/DocLock-<version>.dmg
+#   ./build.sh test       run the tests in Tests/, which need no displays
 #
 # Set CODESIGN_IDENTITY to choose a signing identity. By default the first
 # code-signing identity in your keychain is used, falling back to an ad-hoc
 # signature. With an ad-hoc signature macOS asks for Accessibility access
-# again after every rebuild.
+# again after every rebuild. The certificate used is named before signing.
 #
 # dist builds a universal binary, signs it with your "Developer ID Application"
 # identity and has Apple notarize the disk image. It needs notarytool
@@ -26,9 +27,9 @@ cd "$(dirname "$0")"
 
 MODE="${1:-}"
 case "$MODE" in
-    "" | install | dist) ;;
+    "" | install | dist | test) ;;
     *)
-        echo "usage: ./build.sh [install|dist]" >&2
+        echo "usage: ./build.sh [install|dist|test]" >&2
         exit 2
         ;;
 esac
@@ -38,6 +39,22 @@ ICON="build/AppIcon.icns"
 NOTARY_PROFILE="${NOTARY_PROFILE:-doclock-notary}"
 
 mkdir -p build
+
+if [[ "$MODE" == "test" ]]; then
+    echo "Compiling tests…"
+    swiftc -swift-version 5 \
+        -target "$(uname -m)-apple-macos14.0" \
+        Sources/DocLock/Geometry.swift Sources/DocLock/RetryPolicy.swift Tests/main.swift \
+        -o build/tests
+    exec build/tests
+fi
+
+# Prints the name of the certificate behind a signing identity, which may be
+# given as a hash or as part of a name. Prints nothing if it is not found.
+certificate_name() {
+    security find-identity -v -p codesigning 2>/dev/null |
+        awk -v id="$1" -F'"' 'NF >= 3 && index($0, id) { print $2; exit }'
+}
 
 if [[ ! -f "$ICON" || icon.png -nt "$ICON" || Scripts/make-icon.swift -nt "$ICON" ]]; then
     echo "Preparing icon…"
@@ -93,24 +110,29 @@ if [[ "$MODE" == "dist" ]]; then
     if [[ -z "$IDENTITY" ]]; then
         IDENTITY="$(security find-identity -v -p codesigning 2>/dev/null | awk '/"Developer ID Application:/ {print $2; exit}')"
     fi
-    if [[ -z "$IDENTITY" ]]; then
+    if [[ -z "$IDENTITY" || "$IDENTITY" == "-" ]]; then
         echo "No \"Developer ID Application\" identity in your keychain; set CODESIGN_IDENTITY." >&2
         exit 1
     fi
-    echo "Signing for distribution…"
-    codesign --force --options runtime --timestamp --sign "$IDENTITY" "$APP"
+    SIGN_OPTIONS=(--options runtime --timestamp)
 else
     if [[ -z "$IDENTITY" ]]; then
         IDENTITY="$(security find-identity -v -p codesigning 2>/dev/null | awk '/^ *1\)/ {print $2}')"
     fi
-    if [[ -z "$IDENTITY" ]]; then
-        IDENTITY="-"
-        echo "Signing ad hoc (no signing identity found)…"
-    else
-        echo "Signing…"
-    fi
-    codesign --force --sign "$IDENTITY" "$APP"
+    SIGN_OPTIONS=()
 fi
+# Say which certificate is about to be used, so the wrong one cannot slip by.
+if [[ -z "$IDENTITY" ]]; then
+    IDENTITY="-"
+    echo "Signing ad hoc (no signing identity found)…"
+elif [[ "$IDENTITY" == "-" ]]; then
+    echo "Signing ad hoc…"
+else
+    # Naming it is a courtesy; failing to must not stop the build.
+    CERTIFICATE="$(certificate_name "$IDENTITY" || true)"
+    echo "Signing with certificate: ${CERTIFICATE:-$IDENTITY (not found in your keychain)}"
+fi
+codesign --force ${SIGN_OPTIONS[@]+"${SIGN_OPTIONS[@]}"} --sign "$IDENTITY" "$APP"
 
 echo "Built $APP"
 

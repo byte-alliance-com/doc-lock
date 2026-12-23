@@ -47,10 +47,13 @@ enum DockLocator {
         return nil
     }
 
-    /// The display the Dock is on. A hidden Dock sits just off the edge of its
-    /// display, so this picks the nearest display, not only a containing one.
-    static func display(in displays: [Display]) -> Display? {
+    /// The display the Dock is on, or nil if the Dock cannot be found.
+    static func display(in displays: [Display], dockAtBottom: Bool) -> Display? {
         guard let frame = dockFrame() else { return nil }
+        if dockAtBottom { return DockPlacement.display(holding: frame, among: displays) }
+        // A Dock on the left or right is not locked, but its display is still
+        // the one adopted on first run. A hidden one sits just off the edge of
+        // its display, so this picks the nearest display, not only a containing one.
         let center = CGPoint(x: frame.midX, y: frame.midY)
         return displays.min { distance(from: center, to: $0.bounds) < distance(from: center, to: $1.bounds) }
     }
