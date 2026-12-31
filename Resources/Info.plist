@@ -19,9 +19,15 @@
 	<key>CFBundlePackageType</key>
 	<string>APPL</string>
 	<key>CFBundleShortVersionString</key>
-	<string>1.1</string>
+	<string>2.0</string>
 	<key>CFBundleVersion</key>
-	<string>2</string>
+	<string>3</string>
+	<key>DLDownloadsURL</key>
+	<string>https://github.com/byte-alliance-com/doc-lock/releases/download/</string>
+	<key>DLReleasesPageURL</key>
+	<string>https://github.com/byte-alliance-com/doc-lock/releases/latest</string>
+	<key>DLUpdateFeedURL</key>
+	<string>https://api.github.com/repos/byte-alliance-com/doc-lock/releases/latest</string>
 	<key>LSMinimumSystemVersion</key>
 	<string>14.0</string>
 	<key>LSUIElement</key>

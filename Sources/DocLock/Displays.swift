@@ -12,31 +12,18 @@ enum Displays {
             let key = NSDeviceDescriptionKey("NSScreenNumber")
             guard let number = screen.deviceDescription[key] as? NSNumber else { continue }
             let id = CGDirectDisplayID(number.uint32Value)
-            var uuid = "display-\(id)"
-            if let cfUUID = CGDisplayCreateUUIDFromDisplayID(id)?.takeRetainedValue(),
-               let string = CFUUIDCreateString(nil, cfUUID) as String? {
-                uuid = string
-            }
-            found.append(Display(id: id, uuid: uuid, name: screen.localizedName,
-                                 bounds: CGDisplayBounds(id), isMain: id == mainID))
+            let identity = DisplayIdentity(vendor: CGDisplayVendorNumber(id), model: CGDisplayModelNumber(id),
+                                           serial: CGDisplaySerialNumber(id))
+            found.append(Display(id: id, uuid: uuid(of: id), name: screen.localizedName,
+                                 bounds: CGDisplayBounds(id), isMain: id == mainID, identity: identity))
         }
-        return disambiguated(found)
+        return Display.disambiguated(found)
     }
 
-    /// Two identical monitors report the same name; number them left to right.
-    private static func disambiguated(_ displays: [Display]) -> [Display] {
-        let counts = Dictionary(grouping: displays, by: \.name).mapValues(\.count)
-        var seen: [String: Int] = [:]
-        var renamed: [CGDirectDisplayID: String] = [:]
-        for display in displays.sorted(by: { ($0.bounds.minX, $0.bounds.minY) < ($1.bounds.minX, $1.bounds.minY) })
-        where (counts[display.name] ?? 0) > 1 {
-            let index = (seen[display.name] ?? 0) + 1
-            seen[display.name] = index
-            renamed[display.id] = "\(display.name) (\(index))"
-        }
-        return displays.map {
-            Display(id: $0.id, uuid: $0.uuid, name: renamed[$0.id] ?? $0.name,
-                    bounds: $0.bounds, isMain: $0.isMain)
-        }
+    /// Stays the same across reboots and re-plugging, unlike the display's id.
+    static func uuid(of id: CGDirectDisplayID) -> String {
+        guard let cfUUID = CGDisplayCreateUUIDFromDisplayID(id)?.takeRetainedValue(),
+              let string = CFUUIDCreateString(nil, cfUUID) as String? else { return "display-\(id)" }
+        return string
     }
 }

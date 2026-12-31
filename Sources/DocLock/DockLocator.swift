@@ -6,28 +6,43 @@ import ApplicationServices
 
 /// Finds out where the Dock currently is, using the Accessibility API.
 enum DockLocator {
-    /// "bottom", "left" or "right".
-    static var orientation: String {
+    /// Where the Dock that comes with macOS lives. Anything else that calls
+    /// itself the Dock is not asked where it is.
+    private static let dockPath = "/System/Library/CoreServices/Dock.app"
+    /// Never let a busy Dock stall this app for longer than this, in seconds.
+    private static let messagingTimeout: Float = 0.5
+    /// The Dock has a handful of children at most. This many are looked at.
+    private static let childLimit = 32
+
+    /// The edge of the screen the Dock is kept at, which its own settings
+    /// give as "bottom", "left" or "right".
+    static var edge: DockEdge {
         let domain = "com.apple.dock" as CFString
         CFPreferencesAppSynchronize(domain)
-        return CFPreferencesCopyAppValue("orientation" as CFString, domain) as? String ?? "bottom"
+        return DockEdge(orientation: CFPreferencesCopyAppValue("orientation" as CFString, domain) as? String)
     }
 
     /// The frame of the Dock's icon strip in global Core Graphics coordinates.
     static func dockFrame() -> CGRect? {
-        guard let dock = NSRunningApplication
-            .runningApplications(withBundleIdentifier: "com.apple.dock").first else { return nil }
+        guard let dock = NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.dock")
+            .first(where: { $0.bundleURL?.standardizedFileURL.path == dockPath }) else { return nil }
         let app = AXUIElementCreateApplication(dock.processIdentifier)
-        // Never let a busy Dock stall this app for long.
-        AXUIElementSetMessagingTimeout(app, 0.5)
+        AXUIElementSetMessagingTimeout(app, messagingTimeout)
 
         var value: CFTypeRef?
         guard AXUIElementCopyAttributeValue(app, kAXChildrenAttribute as CFString, &value) == .success,
-              let children = value as? [AXUIElement] else { return nil }
+              let children = value as? [AnyObject] else { return nil }
 
-        for child in children {
+        for candidate in children.prefix(childLimit) {
+            // Nothing is taken on trust about what came back.
+            guard CFGetTypeID(candidate) == AXUIElementGetTypeID() else { continue }
+            let child = candidate as! AXUIElement
+            // The limit set on the Dock does not pass to its children.
+            AXUIElementSetMessagingTimeout(child, messagingTimeout)
+
             var role: CFTypeRef?
-            AXUIElementCopyAttributeValue(child, kAXRoleAttribute as CFString, &role)
+            // A Dock that has stopped answering is not asked anything more.
+            if AXUIElementCopyAttributeValue(child, kAXRoleAttribute as CFString, &role) == .cannotComplete { return nil }
             guard (role as? String) == (kAXListRole as String) else { continue }
 
             var positionValue: CFTypeRef?
@@ -40,27 +55,17 @@ enum DockLocator {
 
             var origin = CGPoint.zero
             var size = CGSize.zero
-            AXValueGetValue(positionValue as! AXValue, .cgPoint, &origin)
-            AXValueGetValue(sizeValue as! AXValue, .cgSize, &size)
+            guard AXValueGetValue(positionValue as! AXValue, .cgPoint, &origin),
+                  AXValueGetValue(sizeValue as! AXValue, .cgSize, &size) else { continue }
             return CGRect(origin: origin, size: size)
         }
         return nil
     }
 
     /// The display the Dock is on, or nil if the Dock cannot be found.
-    static func display(in displays: [Display], dockAtBottom: Bool) -> Display? {
-        guard let frame = dockFrame() else { return nil }
-        if dockAtBottom { return DockPlacement.display(holding: frame, among: displays) }
-        // A Dock on the left or right is not locked, but its display is still
-        // the one adopted on first run. A hidden one sits just off the edge of
-        // its display, so this picks the nearest display, not only a containing one.
-        let center = CGPoint(x: frame.midX, y: frame.midY)
-        return displays.min { distance(from: center, to: $0.bounds) < distance(from: center, to: $1.bounds) }
-    }
-
-    private static func distance(from p: CGPoint, to r: CGRect) -> CGFloat {
-        let dx = max(r.minX - p.x, 0, p.x - r.maxX)
-        let dy = max(r.minY - p.y, 0, p.y - r.maxY)
-        return dx * dx + dy * dy
+    static func display(in displays: [Display], at edge: DockEdge) -> Display? {
+        dockFrame().flatMap {
+            DockPlacement.display(holding: $0, among: displays, at: edge)
+        }
     }
 }

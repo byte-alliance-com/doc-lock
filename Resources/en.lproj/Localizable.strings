@@ -1,0 +1,7 @@
+/* Copyright 2026 Byte Alliance
+   SPDX-License-Identifier: Apache-2.0
+
+   Doc Lock in English, which is what the code says already, so there is
+   nothing to put here. The file has to be here all the same: macOS picks a
+   language from those an app has a folder for, and without this one a Mac
+   set to English would be shown the first of the others. */

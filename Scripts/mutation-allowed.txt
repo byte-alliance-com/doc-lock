@@ -1,0 +1,37 @@
+# Changes to the logic that no test can notice, because they change nothing
+# that matters, and the reason for each. Scripts/mutate.py reads this.
+#
+# An entry is three lines: the file, the change and which of its kind on the
+# line it is, counting from 1; then the source line it is made on, as it
+# stands; then why it cannot be noticed.
+#
+# An entry that matches nothing that survives any more is an error, whether
+# the line changed or a test now notices. So this cannot fall behind the code,
+# and a line that changes has its entry looked at again.
+
+Geometry.swift | lt->le | 1
+    line: let ordered = twins.sorted { ($0.bounds.minX, $0.bounds.minY) < ($1.bounds.minX, $1.bounds.minY) }
+    why: Only the order of two displays with the same top left corner could
+         change. No two displays are in the same place, and the order a sort
+         leaves two equal things in is not laid down either way.
+
+Zones.swift | lt->le | 1
+    line: for i in edges.indices.sorted(by: { edges[$0] < edges[$1] }) {
+    why: Only the order in which equal edges are taken could change, and
+         equal edges are put on the same spot whichever is taken first.
+
+ZoneCanvasModel.swift | lt->le | 1
+    line: zones = changed.sorted { ($0.minY, $0.minX) < ($1.minY, $1.minX) }
+    why: Only the order of two zones with the same top left corner could
+         change. Zones do not overlap, and the order a sort leaves two equal
+         things in is not laid down either way.
+
+WindowSnapper.swift | false->true | 1
+    line: private var toggled = false
+    why: Every press of the left button sets it to false before it is read,
+         and until one comes there is no drag for it to have a say in.
+
+SettingsModel.swift | lt->le | 1
+    line: .sorted { ($0.name.lowercased(), $0.id) < ($1.name.lowercased(), $1.id) }
+    why: Only differs for two apps with the same identifier. Those listed
+         twice are left out on the line before, so no two are.
