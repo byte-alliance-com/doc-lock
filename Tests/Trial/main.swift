@@ -90,8 +90,13 @@ func joined(_ program: Data, _ image: Data) -> Data? {
 /// Has the installer put the image called `name` in place as version
 /// `wanted`, and says how that came out.
 func install(_ name: String, as wanted: String, trust: UpdateTrust? = TrialTrust(),
-             copy: @escaping (URL, URL) throws -> Void = faithfully) -> UpdateFailure? {
-    let installer = UpdateInstaller(bundle: installed, identifier: "com.example.trial", trust: trust, quit: { quits += 1 }, copy: copy)
+             copy: ((URL, URL) throws -> Void)? = nil,
+             exchange: @escaping (URL, URL) -> UpdateInstaller.Exchange = { UpdateInstaller.exchange($0, with: $1) }) -> UpdateFailure? {
+    // Unless something is to go wrong with it, the app is copied as the
+    // installer copies one by itself.
+    let installer = copy.map {
+        UpdateInstaller(bundle: installed, identifier: "com.example.trial", trust: trust, quit: { quits += 1 }, copy: $0, exchange: exchange)
+    } ?? UpdateInstaller(bundle: installed, identifier: "com.example.trial", trust: trust, quit: { quits += 1 }, exchange: exchange)
     guard let image = try? Data(contentsOf: root.appendingPathComponent(name)), let version = Version(wanted) else {
         expect(false, "\(name) should be there to try")
         return nil
@@ -186,16 +191,16 @@ expect(install("both.dmg", as: "2.0") == .signature, "and is refused before anyt
 expect(install("future.dmg", as: "2.0") == .unfit, "an app that needs a macOS this Mac has not got is refused")
 expect(install("foreign.dmg", as: "2.0") == .unfit, "and one for the other kind of Mac alone")
 // A copy that went wrong between the disk image and its place.
-let spoiled = install("good.dmg", as: "2.0") { from, to in
+let spoiled = install("good.dmg", as: "2.0", copy: { from, to in
     try faithfully(from, to)
     try Data("Changed on the way".utf8).write(to: to.appendingPathComponent("Contents/Resources/note.txt"))
-}
+})
 expect(spoiled == .signature, "a copy that is not what was on the disk image is refused: \(String(describing: spoiled))")
-let swapped = install("good.dmg", as: "2.0") { _, to in
+let swapped = install("good.dmg", as: "2.0", copy: { _, to in
     try faithfully(root.appendingPathComponent("old/Doc Lock.app"), to)
-}
+})
 expect(swapped == .contents, "and so is a copy that is another version, however well signed: \(String(describing: swapped))")
-let failing = install("good.dmg", as: "2.0") { _, _ in throw CocoaError(.fileWriteNoPermission) }
+let failing = install("good.dmg", as: "2.0", copy: { _, _ in throw CocoaError(.fileWriteNoPermission) })
 expect(failing == .place, "and one that could not be made: \(String(describing: failing))")
 expect(install("other.dmg", as: "2.0") == .signature, "and another app altogether")
 expect(install("link.dmg", as: "2.0") == .contents, "and one that only points somewhere else")
@@ -209,6 +214,44 @@ expect(install("torn.dmg", as: "2.0") == .signature, "an image with one byte of 
 expect(version(at: installed) == "1.0" && UpdateInstaller.isSigned(installed, meeting: whole, flags: UpdateInstaller.thorough),
        "after all of which the copy in place is the one that was, untouched")
 expect(attached() == 0, "and no image is left open")
+
+// MARK: An image that cannot be put in place
+
+// Everything about it in order, and no putting it where the old copy is.
+var offered: [(new: URL, old: URL)] = []
+let refused = install("good.dmg", as: "2.0", exchange: { new, old in
+    offered.append((new, old))
+    return .unchanged
+})
+expect(refused == .place, "an app that could not be put in place is said to be that: \(String(describing: refused))")
+expect(offered.count == 1 && offered.first?.old == installed && offered.first.map { $0.new.lastPathComponent } == "Doc Lock.app",
+       "having been offered once, checked, for the place of the copy that is there")
+expect(offered.first.map { !FileManager.default.fileExists(atPath: $0.new.deletingLastPathComponent().path) } == true,
+       "and what it was checked in is cleared away")
+expect(version(at: installed) == "1.0", "the copy in place being the one that was")
+// The old copy moved out of the way, the new one not put in, and the old
+// one not put back: it is wherever it was moved to, and nowhere else.
+var strandedAt: URL?
+let stranded = install("good.dmg", as: "2.0", exchange: { new, old in
+    var moves = 0
+    return UpdateInstaller.exchange(new, with: old, swap: { _, _ in false }, move: { from, to in
+        moves += 1
+        guard moves == 1 else { throw CocoaError(.fileWriteUnknown) }
+        try FileManager.default.moveItem(at: from, to: to)
+        strandedAt = to
+    })
+})
+expect(stranded == .displaced, "an old copy that could not be put back is said to be astray: \(String(describing: stranded))")
+expect(!FileManager.default.fileExists(atPath: installed.path), "it is not where it was")
+expect(strandedAt.map { version(at: $0) } == "1.0", "and is kept where it was moved to, when everything else there would be cleared away")
+if let strandedAt {
+    // Put back by hand, as the person would have to, and the rest cleared away.
+    try? FileManager.default.moveItem(at: strandedAt, to: installed)
+    try? FileManager.default.removeItem(at: strandedAt.deletingLastPathComponent())
+}
+expect(version(at: installed) == "1.0" && UpdateInstaller.isSigned(installed, meeting: whole, flags: UpdateInstaller.thorough),
+       "for the trial to go on from, whole")
+expect(attached() == 0, "and no image is left open by either")
 
 // MARK: An image that is taken
 
@@ -243,6 +286,81 @@ if CommandLine.arguments.count > 2 {
            "with nothing to put in its place, what is in place goes back there")
     expect(UpdateInstaller.exchange(disk.appendingPathComponent("work/new"), with: disk.appendingPathComponent("gone")) == .unchanged,
            "and with nothing in place to begin with, nothing is changed")
+}
+// Every step of that, when the one after it fails.
+do {
+    let files = FileManager.default
+    let bench = root.appendingPathComponent("exchange")
+    func lay() -> (new: URL, old: URL) {
+        try? files.removeItem(at: bench)
+        for name in ["old", "work/new"] {
+            try? files.createDirectory(at: bench.appendingPathComponent(name), withIntermediateDirectories: true)
+            try? Data(name.utf8).write(to: bench.appendingPathComponent(name).appendingPathComponent("which.txt"))
+        }
+        return (bench.appendingPathComponent("work/new"), bench.appendingPathComponent("old"))
+    }
+    func which(_ folder: String) -> String {
+        (try? String(contentsOf: bench.appendingPathComponent(folder).appendingPathComponent("which.txt"), encoding: .utf8)) ?? "nothing"
+    }
+    /// Moves faithfully as often as `allowed`, and then not at all.
+    func moving(_ allowed: Int) -> (URL, URL) throws -> Void {
+        var moves = 0
+        return { from, to in
+            moves += 1
+            guard moves <= allowed else { throw CocoaError(.fileWriteUnknown) }
+            try files.moveItem(at: from, to: to)
+        }
+    }
+    var pair = lay()
+    expect(UpdateInstaller.exchange(pair.new, with: pair.old) == .done && which("old") == "work/new" && which("work/new") == "old",
+           "on a disk that can, two things change places in one step")
+    pair = lay()
+    var swaps = 0
+    expect(UpdateInstaller.exchange(pair.new, with: pair.old, swap: { _, _ in swaps += 1; return true }, move: moving(0)) == .done && swaps == 1,
+           "and nothing is moved after a step that did it")
+    expect(UpdateInstaller.exchange(pair.new, with: pair.old, swap: { _, _ in false }, move: moving(0)) == .unchanged
+        && which("old") == "old" && which("work/new") == "work/new", "an old one that cannot be moved out of the way stays, and nothing is changed")
+    expect(UpdateInstaller.exchange(pair.new, with: pair.old, swap: { _, _ in false }, move: moving(3)) == .done
+        && which("old") == "work/new" && which("work/replaced") == "old", "moved out of the way, it makes room for the new one")
+    pair = lay()
+    var steps: [String] = []
+    let back = UpdateInstaller.exchange(pair.new, with: pair.old, swap: { _, _ in false }, move: { from, to in
+        steps.append("\(from.lastPathComponent) to \(to.lastPathComponent)")
+        guard steps.count != 2 else { throw CocoaError(.fileWriteUnknown) }
+        try files.moveItem(at: from, to: to)
+    })
+    expect(back == .unchanged && which("old") == "old" && which("work/new") == "work/new"
+        && steps == ["old to replaced", "new to old", "replaced to old"], "a new one that cannot be put in has the old one put back: \(steps)")
+    expect(UpdateInstaller.exchange(pair.new, with: pair.old, swap: { _, _ in false }, move: moving(1)) == .astray
+        && which("work/replaced") == "old" && which("work/new") == "work/new" && !files.fileExists(atPath: pair.old.path),
+           "and if that cannot be done either, the old one is astray, where it was moved to")
+    try? files.removeItem(at: bench)
+}
+
+// MARK: Programs of macOS's that are asked for help
+
+expect(UpdateInstaller.run("/usr/bin/true", []) && !UpdateInstaller.run("/usr/bin/false", []), "a program that is asked for help says how it ended")
+expect(!UpdateInstaller.run(root.appendingPathComponent("no-such-program").path, []), "and one that is not there did not end well")
+do {
+    // What is not a disk image is opened by nothing, whichever is asked to.
+    let mount = root.appendingPathComponent("nothing-mounted", isDirectory: true)
+    try? FileManager.default.createDirectory(at: mount, withIntermediateDirectories: true)
+    expect(!UpdateInstaller.attach(root.appendingPathComponent("empty.swift"), at: mount), "what is no disk image is not opened as one")
+    let inside = (try? FileManager.default.contentsOfDirectory(atPath: mount.path)) ?? ["unreadable"]
+    expect(inside.isEmpty && attached() == 0, "and nothing is left open for it: \(inside)")
+    expect(!UpdateInstaller.detach(mount), "nor is there anything there to close")
+}
+
+// MARK: Starting the copy that is in place
+
+do {
+    // An app that is not there, so that nothing is started: what waits for
+    // this trial to end then finds nothing to open.
+    let nowhere = root.appendingPathComponent("nowhere/Doc Lock.app")
+    var ended = 0
+    UpdateInstaller(bundle: nowhere, identifier: "com.example.trial", trust: TrialTrust(), quit: { ended += 1 }).restart()
+    expect(ended == 1, "to start the copy in place, the one that runs is ended, once")
+    expect(!FileManager.default.fileExists(atPath: nowhere.path), "and nothing is made where there was no copy")
 }
 
 print(failures == 0 ? "All \(checks) checks of the installer passed." : "\(failures) of \(checks) checks of the installer failed.")

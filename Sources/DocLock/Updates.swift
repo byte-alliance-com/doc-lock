@@ -186,6 +186,65 @@ struct ReleaseImage: Equatable {
     }
 }
 
+/// Something on its way from an address: an answer to a question, or a
+/// release's file. What is made of each thing the connection says of it is
+/// decided here, and UpdateFetcher.swift does the asking.
+struct Transfer {
+    /// How many times a file may be sent on to another address. GitHub
+    /// does that once.
+    static let mostHops = 3
+
+    /// What has come of it so far.
+    private(set) var data = Data()
+    /// The most bytes of it that are taken.
+    let limit: Int
+    /// Whether it is followed to an address it is sent on to.
+    let mayFollow: (URL) -> Bool
+    /// How often it has been.
+    private(set) var hops = 0
+    /// Whether the answer that is coming is one to read. Until one has
+    /// begun, none is.
+    private(set) var isRead = false
+
+    /// One that is followed nowhere, unless it is said where it may go.
+    init(limit: Int, mayFollow: @escaping (URL) -> Bool = { _ in false }) {
+        self.limit = limit
+        self.mayFollow = mayFollow
+    }
+
+    /// Whether it goes where it is sent on to, which is then counted: only
+    /// somewhere it may go, and a few times at most. Being sent nowhere
+    /// that can be read is not followed either.
+    mutating func follows(to url: URL?) -> Bool {
+        guard hops < Self.mostHops, let url, mayFollow(url) else { return false }
+        hops += 1
+        return true
+    }
+
+    /// Whether the answer that begins is one to read: a plain success, and
+    /// not said to be longer than is taken. One that does not say how long
+    /// it is, is read until it turns out too long.
+    mutating func wants(status: Int?, length: Int64) -> Bool {
+        isRead = status == 200 && length <= Int64(limit)
+        return isRead
+    }
+
+    /// Takes more of it. False if it is of an answer that is not read, and
+    /// once more has come than is taken: the rest is not worth waiting for.
+    mutating func take(_ more: Data) -> Bool {
+        guard isRead else { return false }
+        data.append(more)
+        return data.count <= limit
+    }
+
+    /// What is handed over when it is over: all that came of an answer
+    /// that was read, or nil if there was none, or it did not all come, or
+    /// more came than is taken.
+    func result(failed: Bool) -> Data? {
+        failed || !isRead || data.count > limit ? nil : data
+    }
+}
+
 /// A release, as far as Doc Lock reads GitHub's description of one.
 struct Release: Equatable {
     /// How much of what is written about a release is kept, in UTF-16 units.

@@ -97,7 +97,10 @@ final class EventTap: EventTapping {
         tapRunLoop = nil
     }
 
-    fileprivate func handle(type: CGEventType, event: CGEvent) -> Unmanaged<CGEvent>? {
+    /// What becomes of an event the tap is shown, as the handler decides.
+    /// Called by the tap on its own thread, and with made-up events where
+    /// this is itself tried: see Tests/SystemTests.swift.
+    func handle(type: CGEventType, event: CGEvent) -> Unmanaged<CGEvent>? {
         let deliver = Unmanaged.passUnretained(event)
 
         // These two are notices, not events: nothing about `event` is read.
@@ -169,11 +172,16 @@ struct SystemPointer: PointerDriving {
     }
 
     func reportMove(to point: CGPoint, by delta: PointerDelta) {
+        move(to: point, by: delta)?.post(tap: .cghidEventTap)
+    }
+
+    /// The event that tells of such a move, marked as Doc Lock's own.
+    func move(to point: CGPoint, by delta: PointerDelta) -> CGEvent? {
         guard let event = CGEvent(mouseEventSource: source, mouseType: .mouseMoved,
-                                  mouseCursorPosition: point, mouseButton: .left) else { return }
+                                  mouseCursorPosition: point, mouseButton: .left) else { return nil }
         event.setIntegerValueField(.eventSourceUserData, value: syntheticMarker)
         event.setIntegerValueField(.mouseEventDeltaX, value: delta.x)
         event.setIntegerValueField(.mouseEventDeltaY, value: delta.y)
-        event.post(tap: .cghidEventTap)
+        return event
     }
 }

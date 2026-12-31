@@ -29,7 +29,9 @@ Scripts/mutation-allowed.txt. An entry there that no longer matches a change
 that survives is an error, so the list cannot fall behind the code.
 
 Only the logic is changed: the files with no AppKit in them. The tests are
-built without the view tests, so nothing here needs a login session.
+built without the view tests, so nothing here needs a login session, and
+without the tests of the layer that talks to macOS, which test none of the
+logic and wait on other threads.
 Nothing in the repository is touched; the copies are made in a temporary
 folder. Works with the python3 that comes with the Xcode command line tools.
 
@@ -56,6 +58,9 @@ RESULTS = os.path.join(REPO, 'build', 'mutation')
 LOGIC = ['Geometry', 'RetryPolicy', 'Zones', 'ZoneLayoutStore', 'TapPolicy', 'DockGuard', 'Preferences',
          'DockKeeper', 'MenuModel', 'SnapTracker', 'SnapMemory', 'WindowSnapper', 'ZoneCanvasModel', 'ZoneEditorModel',
          'Words', 'Updates', 'Updater', 'Diagnostics', 'SetupModel', 'SettingsModel']
+# The tests that are left out, and where Tests/main.swift calls each: those
+# that draw, and those of the layer that talks to macOS.
+LEFT_OUT = {'ViewTests.swift': 'runViewTests()\n', 'SystemTests.swift': 'runSystemTests()\n'}
 # A test run takes under a second. One that takes this long is going round
 # in circles, which counts as noticed.
 TIMEOUT = 30
@@ -395,12 +400,13 @@ def prepare(work):
         if f.endswith('.swift') and f != 'main.swift':
             shutil.copy(os.path.join(REPO, 'Sources/DocLock', f), os.path.join(work, 'Sources', f))
     for f in sorted(os.listdir(os.path.join(REPO, 'Tests'))):
-        if f.endswith('.swift') and f != 'ViewTests.swift':
+        if f.endswith('.swift') and f not in LEFT_OUT:
             text = open(os.path.join(REPO, 'Tests', f), encoding='utf-8').read()
             if f == 'main.swift':
-                if 'runViewTests()\n' not in text:
-                    sys.exit('Tests/main.swift no longer calls runViewTests(), which this leaves out')
-                text = text.replace('runViewTests()\n', '')
+                for call in LEFT_OUT.values():
+                    if call not in text:
+                        sys.exit('Tests/main.swift no longer calls %s, which this leaves out' % call.strip())
+                    text = text.replace(call, '')
             open(os.path.join(work, 'Tests', f), 'w', encoding='utf-8').write(text)
 
 

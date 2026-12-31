@@ -20,19 +20,12 @@ final class UpdateFetcher: NSObject, URLSessionDataDelegate {
     /// come.
     static let filePatience: TimeInterval = 10 * 60
     static let fileStillness: TimeInterval = 30
-    /// How many times a file may be sent on to another address. GitHub
-    /// does that once.
-    static let mostHops = 3
 
-    /// Something that is being fetched.
+    /// Something that is being fetched: what has come of it, and who is
+    /// handed it when it is over. What is made of each thing the connection
+    /// says is for the `Transfer` to decide.
     private struct Fetch {
-        var data = Data()
-        /// The most bytes of it that are taken.
-        let limit: Int
-        /// Whether it is followed to an address it is sent on to.
-        let mayFollow: (URL) -> Bool
-        /// How often it has been.
-        var hops = 0
+        var transfer: Transfer
         let completion: (Data?) -> Void
     }
 
@@ -44,14 +37,19 @@ final class UpdateFetcher: NSObject, URLSessionDataDelegate {
     /// where the sessions call back.
     private var fetches: [ObjectIdentifier: Fetch] = [:]
 
-    override init() {
+    /// - Parameter protocols: What answers in place of the network. Only
+    ///   ever anything where the fetcher itself is tried, against made-up
+    ///   answers: see Tests/SystemTests.swift.
+    init(protocols: [AnyClass] = []) {
         super.init()
-        questions = session(patience: Self.patience, stillness: Self.patience, accepting: "application/vnd.github+json")
-        files = session(patience: Self.filePatience, stillness: Self.fileStillness, accepting: "application/octet-stream")
+        questions = session(patience: Self.patience, stillness: Self.patience, accepting: "application/vnd.github+json", protocols)
+        files = session(patience: Self.filePatience, stillness: Self.fileStillness, accepting: "application/octet-stream", protocols)
     }
 
-    private func session(patience: TimeInterval, stillness: TimeInterval, accepting kind: String) -> URLSession {
+    private func session(patience: TimeInterval, stillness: TimeInterval, accepting kind: String,
+                         _ protocols: [AnyClass]) -> URLSession {
         let configuration = URLSessionConfiguration.ephemeral
+        if !protocols.isEmpty { configuration.protocolClasses = protocols }
         configuration.httpCookieStorage = nil
         configuration.httpShouldSetCookies = false
         configuration.urlCredentialStorage = nil
@@ -81,7 +79,7 @@ final class UpdateFetcher: NSObject, URLSessionDataDelegate {
     /// Hands `completion` the answer, or nil if none came that can be used.
     /// Always on the main thread, and always once.
     func fetch(_ url: URL, completion: @escaping (Data?) -> Void) {
-        begin(url, in: questions, Fetch(limit: UpdateCheck.longestAnswer, mayFollow: { _ in false }, completion: completion))
+        begin(url, in: questions, Fetch(transfer: Transfer(limit: UpdateCheck.longestAnswer), completion: completion))
     }
 
     /// Hands `completion` the file at an address, or nil if it did not come
@@ -93,7 +91,7 @@ final class UpdateFetcher: NSObject, URLSessionDataDelegate {
     /// - Returns: Gives up on the file if it is still on its way, which is
     ///   then handed over as one that did not come.
     func download(_ url: URL, bytes: Int, mayFollow: @escaping (URL) -> Bool, completion: @escaping (Data?) -> Void) -> () -> Void {
-        let task = begin(url, in: files, Fetch(limit: bytes, mayFollow: mayFollow, completion: completion))
+        let task = begin(url, in: files, Fetch(transfer: Transfer(limit: bytes, mayFollow: mayFollow), completion: completion))
         return { task?.cancel() }
     }
 
@@ -113,31 +111,22 @@ final class UpdateFetcher: NSObject, URLSessionDataDelegate {
     /// if that is somewhere it may go, a few times at most.
     func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
                     newRequest request: URLRequest, completionHandler: @escaping (URLRequest?) -> Void) {
-        let key = ObjectIdentifier(task)
-        guard var fetch = fetches[key], fetch.hops < Self.mostHops, let url = request.url, fetch.mayFollow(url) else {
-            completionHandler(nil)
-            return
-        }
-        fetch.hops += 1
-        fetches[key] = fetch
-        completionHandler(request)
+        let follows = fetches[ObjectIdentifier(task)]?.transfer.follows(to: request.url) == true
+        completionHandler(follows ? request : nil)
     }
 
     /// Nor is anything but a plain success, or more than is wanted.
     func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive response: URLResponse,
                     completionHandler: @escaping (URLSession.ResponseDisposition) -> Void) {
-        let limit = fetches[ObjectIdentifier(dataTask)]?.limit ?? 0
-        let wanted = (response as? HTTPURLResponse)?.statusCode == 200 && response.expectedContentLength <= Int64(limit)
+        let wanted = fetches[ObjectIdentifier(dataTask)]?.transfer
+            .wants(status: (response as? HTTPURLResponse)?.statusCode, length: response.expectedContentLength) == true
         completionHandler(wanted ? .allow : .cancel)
     }
 
     func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive data: Data) {
-        let key = ObjectIdentifier(dataTask)
-        guard var fetch = fetches[key] else { return }
-        fetch.data.append(data)
-        fetches[key] = fetch
-        // More than is ever read: not worth waiting for the rest.
-        if fetch.data.count > fetch.limit { dataTask.cancel() }
+        // Added to what has come where that is kept. Taken out to be added
+        // to, all of it would be copied for every piece that came.
+        if fetches[ObjectIdentifier(dataTask)]?.transfer.take(data) == false { dataTask.cancel() }
     }
 
     func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
@@ -145,7 +134,7 @@ final class UpdateFetcher: NSObject, URLSessionDataDelegate {
         // Handed over once this call has returned. What is made of an answer
         // may take as long as a person takes over an alert, and the session
         // tells of nothing else until it has been let go.
-        let data = error == nil ? fetch.data : nil
+        let data = fetch.transfer.result(failed: error != nil)
         Self.later { fetch.completion(data) }
     }
 

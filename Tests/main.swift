@@ -1114,6 +1114,10 @@ runDiagnosticsTests()
 runSetupTests()
 runPreferencesTests()
 runSettingsTests()
+runTransferTests()
+runSnapEventTests()
+runIndicatorTests()
+runSystemTests()
 runViewTests()
 
 // MARK: - Result

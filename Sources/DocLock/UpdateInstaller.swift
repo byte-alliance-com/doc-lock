@@ -120,18 +120,27 @@ final class UpdateInstaller: UpdateInstalling {
     /// Copies the app from the disk image to where it is checked a last
     /// time.
     private let copy: (URL, URL) throws -> Void
+    /// Puts the copy that was checked in the place of the one that is
+    /// running.
+    private let exchange: (URL, URL) -> Exchange
     private let queue = DispatchQueue(label: "com.bytealliance.DocLock.update", qos: .userInitiated)
 
-    /// - Parameter copy: Copies an app from one place to another. Only
-    ///   ever something else than the default where the installer itself
-    ///   is tried, to see what it makes of a copy that went wrong.
+    /// - Parameters:
+    ///   - copy: Copies an app from one place to another. Only ever
+    ///     something else than the default where the installer itself is
+    ///     tried, to see what it makes of a copy that went wrong.
+    ///   - exchange: Puts a new app in the place of an old one. Likewise
+    ///     only ever something else where the installer is tried, to see
+    ///     what it makes of an app that could not be put in place.
     init(bundle: URL, identifier: String?, trust: UpdateTrust?, quit: @escaping () -> Void,
-         copy: @escaping (URL, URL) throws -> Void = { try FileManager.default.copyItem(at: $0, to: $1) }) {
+         copy: @escaping (URL, URL) throws -> Void = { try FileManager.default.copyItem(at: $0, to: $1) },
+         exchange: @escaping (URL, URL) -> Exchange = { UpdateInstaller.exchange($0, with: $1) }) {
         self.bundle = bundle
         self.identifier = identifier
         self.trust = trust
         self.quit = quit
         self.copy = copy
+        self.exchange = exchange
     }
 
     var obstacle: UpdateObstacle? {
@@ -223,7 +232,7 @@ final class UpdateInstaller: UpdateInstalling {
         // What is put in place is what was checked: the copy, checked again
         // in full.
         if let fault = fault(of: staged) { return fault }
-        switch Self.exchange(staged, with: bundle) {
+        switch exchange(staged, bundle) {
         case .done:
             return nil
         case .unchanged:
@@ -296,21 +305,29 @@ final class UpdateInstaller: UpdateInstalling {
     /// the disk can do that. If not, the old one is moved out of the way,
     /// next to the new one, and the new one in, and the old one back should
     /// that fail.
-    static func exchange(_ new: URL, with old: URL) -> Exchange {
-        if renamex_np(new.path, old.path, UInt32(RENAME_SWAP)) == 0 { return .done }
-        let files = FileManager.default
+    ///
+    /// - Parameters:
+    ///   - swap: Has two things change places in one step, and says
+    ///     whether they did.
+    ///   - move: Moves something from one place to another. Like `swap`,
+    ///     only ever something else than the default where this is itself
+    ///     tried, to see what comes of a step that fails.
+    static func exchange(_ new: URL, with old: URL,
+                         swap: (URL, URL) -> Bool = { renamex_np($0.path, $1.path, UInt32(RENAME_SWAP)) == 0 },
+                         move: (URL, URL) throws -> Void = { try FileManager.default.moveItem(at: $0, to: $1) }) -> Exchange {
+        if swap(new, old) { return .done }
         let aside = new.deletingLastPathComponent().appendingPathComponent("replaced", isDirectory: true)
         do {
-            try files.moveItem(at: old, to: aside)
+            try move(old, aside)
         } catch {
             return .unchanged
         }
         do {
-            try files.moveItem(at: new, to: old)
+            try move(new, old)
             return .done
         } catch {
             do {
-                try files.moveItem(at: aside, to: old)
+                try move(aside, old)
                 return .unchanged
             } catch {
                 return .astray

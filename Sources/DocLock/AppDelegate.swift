@@ -272,12 +272,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private func updateIcon() {
         let (indicator, description) = keeper.indication
         // The bundled artwork, with a system symbol to fall back on.
-        let (name, fallback): (String, String)
-        switch indicator {
-        case .locked: (name, fallback) = ("MenuLocked", "lock.display")
-        case .unlocked: (name, fallback) = ("MenuUnlocked", "lock.open.display")
-        case .attention: (name, fallback) = ("MenuAttention", "exclamationmark.lock")
-        }
+        let (name, fallback) = indicator.artwork
         let image = NSImage(named: name) ?? NSImage(systemSymbolName: fallback, accessibilityDescription: nil)
         image?.accessibilityDescription = description
         // Template images are drawn black or white to suit the menu bar.

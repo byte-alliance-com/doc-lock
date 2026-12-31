@@ -893,3 +893,72 @@ func runPreferencesTests() {
         expect(preferences.availableVersion == nil, "anything longer is no version, and is not")
     }
 }
+
+// MARK: - Something on its way
+
+func runTransferTests() {
+    let elsewhere = URL(string: "https://files.example.com/DocLock-2.0.dmg")
+    func bytes(_ count: Int) -> Data { Data(repeating: 7, count: count) }
+
+    // Where it goes.
+    do {
+        var question = Transfer(limit: 10)
+        expect(!question.follows(to: elsewhere) && question.hops == 0, "unless it is said where it may go, it is followed nowhere")
+
+        var asked: [URL] = []
+        var file = Transfer(limit: 10) { asked.append($0); return $0.host == "files.example.com" }
+        expect(!file.follows(to: URL(string: "https://evil.example.com/DocLock-2.0.dmg")) && file.hops == 0,
+               "a file is not followed where it may not go, and that is not counted")
+        expect(!file.follows(to: nil) && file.hops == 0 && asked.count == 1, "nor to nowhere that can be read, which nobody is asked about")
+        expect(Transfer.mostHops == 3, "it is sent on three times at most")
+        for hop in 1...Transfer.mostHops {
+            expect(file.follows(to: elsewhere) && file.hops == hop, "it goes where it may, and that is counted: \(hop)")
+        }
+        expect(!file.follows(to: elsewhere) && file.hops == Transfer.mostHops, "and no further once it has been sent on that often")
+        expect(asked.count == 1 + Transfer.mostHops, "after which nobody is asked whether it may")
+    }
+
+    // What answer is read.
+    do {
+        var transfer = Transfer(limit: 10)
+        expect(!transfer.isRead, "until an answer has begun, none is read")
+        expect(transfer.wants(status: 200, length: 10) && transfer.isRead, "a plain success of no more than is taken is read")
+        expect(transfer.wants(status: 200, length: 0) && transfer.isRead, "down to one of nothing at all")
+        expect(transfer.wants(status: 200, length: -1) && transfer.isRead, "and so is one that does not say how long it is")
+        expect(!transfer.wants(status: 200, length: 11) && !transfer.isRead, "one said to be longer is not")
+        for status in [nil, 0, 199, 201, 204, 206, 301, 302, 304, 403, 404, 500] as [Int?] {
+            expect(!transfer.wants(status: status, length: 5) && !transfer.isRead, "nor is anything but a plain success: \(String(describing: status))")
+        }
+        expect(!transfer.wants(status: 404, length: 11) && !transfer.isRead, "least of all one that is both")
+        expect(transfer.wants(status: 200, length: 5) && transfer.isRead, "the answer that came last is the one that counts")
+        var none = Transfer(limit: 0)
+        expect(!none.wants(status: 200, length: 1) && none.wants(status: 200, length: 0), "the most that is taken is the transfer's own")
+    }
+
+    // What comes of it.
+    do {
+        var transfer = Transfer(limit: 10)
+        expect(transfer.data.isEmpty && transfer.result(failed: false) == nil, "nothing has come to begin with, and nothing is handed over")
+        expect(!transfer.take(bytes(2)) && transfer.data.isEmpty && transfer.result(failed: false) == nil,
+               "nothing is taken before an answer that is read has begun")
+        expect(!transfer.wants(status: 302, length: 2) && !transfer.take(bytes(2)) && transfer.data.isEmpty
+            && transfer.result(failed: false) == nil, "nor of an answer that is not read")
+        expect(transfer.wants(status: 200, length: 10) && transfer.result(failed: false) == Data(), "one that is, has nothing in it yet")
+        expect(transfer.take(bytes(4)) && transfer.take(Data([1, 2, 3])) && transfer.data == bytes(4) + Data([1, 2, 3]),
+               "what comes is added to what came before, in order")
+        expect(transfer.take(bytes(3)) && transfer.data.count == 10, "up to as much as is taken")
+        expect(transfer.result(failed: false) == bytes(4) + Data([1, 2, 3]) + bytes(3), "and is handed over whole")
+        expect(transfer.result(failed: true) == nil, "unless it did not all come")
+        expect(!transfer.take(bytes(1)), "one byte more than is taken is not worth waiting for the rest")
+        expect(transfer.result(failed: false) == nil && transfer.result(failed: true) == nil, "and none of it is handed over then")
+        var long = Transfer(limit: 3)
+        expect(long.wants(status: 200, length: -1) && !long.take(bytes(4)) && long.result(failed: false) == nil,
+               "nor of one that is too long from the first")
+        var none = Transfer(limit: 0)
+        expect(none.wants(status: 200, length: 0) && none.take(Data()) && none.result(failed: false) == Data()
+            && none.result(failed: true) == nil, "an answer with nothing in it is an answer, if it came")
+        var turned = Transfer(limit: 10)
+        expect(turned.wants(status: 200, length: 4) && turned.take(bytes(4)) && !turned.wants(status: 500, length: 4)
+            && turned.result(failed: false) == nil, "what came of an answer is not handed over once another has begun that is not read")
+    }
+}

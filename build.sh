@@ -11,8 +11,8 @@
 #                         and check the translations against the code
 #   ./build.sh coverage   run the tests and report line and region coverage
 #                         of every source file, tested or not; fails unless
-#                         the logic, and the views if they could be tested,
-#                         are covered in full
+#                         the logic, the fetcher of updates, and the views
+#                         if they could be tested, are covered in full
 #   ./build.sh mutate     change each condition in the logic in turn and
 #                         check that a test notices (see Scripts/mutate.py);
 #                         takes most of an hour, or minutes for the files
@@ -206,13 +206,18 @@ done
 # anywhere, so every line and region of it is to be covered. The views draw,
 # and are tested without being shown wherever there is a login session to
 # draw in. The rest is the thin layer that talks to macOS: the event tap,
-# other apps' windows, the menu bar. Only a running app exercises that.
+# other apps' windows, the menu bar. Only a running app exercises that,
+# but for what of it can be given something made up in place of the real
+# thing: the fetcher of updates, which is tried against made-up answers in
+# place of the network, and so is covered in full too. The installer of
+# updates is tried by ./build.sh trial.
 # Scripts/mutate.py has the same list of logic.
 LOGIC=(Geometry RetryPolicy Zones ZoneLayoutStore TapPolicy DockGuard Preferences
        DockKeeper MenuModel SnapTracker SnapMemory WindowSnapper ZoneCanvasModel ZoneEditorModel
        Words Updates Updater Diagnostics SetupModel SettingsModel)
 VIEWS=(ZoneEditor ZoneOverlay MenuRenderer SetupWindow UpdateWindow SettingsWindow)
-SYSTEM=(AppDelegate Displays DockLocator EventTap SnapSurface UpdateFetcher UpdateInstaller)
+STUBBED=(UpdateFetcher)
+SYSTEM=(AppDelegate Displays DockLocator EventTap SnapSurface UpdateInstaller)
 
 if [[ "$MODE" == "coverage" ]]; then
     COVERAGE="build/coverage"
@@ -255,7 +260,7 @@ if [[ "$MODE" == "coverage" ]]; then
     echo
     for source in "${TESTED[@]}"; do
         name="$(basename "$source" .swift)"
-        case " ${LOGIC[*]} ${VIEWS[*]} ${SYSTEM[*]} " in
+        case " ${LOGIC[*]} ${VIEWS[*]} ${STUBBED[*]} ${SYSTEM[*]} " in
             *" $name "*) ;;
             *)
                 echo "$name.swift is not listed in build.sh as logic, a view or part of the system layer." >&2
@@ -267,6 +272,12 @@ if [[ "$MODE" == "coverage" ]]; then
         echo "Logic: every line and region of ${#LOGIC[@]} files is covered."
     else
         echo "The logic is to be covered in full." >&2
+        STATUS=1
+    fi
+    if covered "${STUBBED[@]}"; then
+        echo "Tried against made-up answers: every line and region of ${#STUBBED[@]} file is covered."
+    else
+        echo "What is tried against made-up answers is to be covered in full." >&2
         STATUS=1
     fi
     if ! grep -q '^View tests ran' "$COVERAGE/tests.log"; then

@@ -65,7 +65,7 @@ text with links stripped.
 
 As of version 2.0, which has not been released, the real path has never run:
 no Developer ID-signed, notarized release has been through the updater. The
-installer trial (the first half of `./build.sh trial`, 56 checks) uses
+installer trial (the first half of `./build.sh trial`, 78 checks) uses
 stand-in signatures and made-up disk images, its second half tries the build
 of a release with stand-ins for the tools that sign and notarize, and the
 parsing and address rules are covered by the unit and mutation tests. The

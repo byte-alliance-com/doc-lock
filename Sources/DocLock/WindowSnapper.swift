@@ -12,6 +12,24 @@ struct ScreenArea: Equatable {
     let usable: CGRect
 }
 
+/// The windows on screen as the window server lists them, as far as the
+/// snapper reads that list.
+enum WindowList {
+    /// Where the ordinary windows of the process `pid` are, in the order
+    /// they are listed in, which is front to back. `list` is what
+    /// `CGWindowListCopyWindowInfo` gives. Of each window only its layer,
+    /// the process it belongs to and where it is are read.
+    static func frames(of pid: Int, in list: [[String: Any]]) -> [CGRect] {
+        list.compactMap { info in
+            // Layer 0 is where ordinary windows are.
+            guard (info[kCGWindowLayer as String] as? Int) == 0,
+                  (info[kCGWindowOwnerPID as String] as? Int) == pid,
+                  let bounds = info[kCGWindowBounds as String] as? NSDictionary else { return nil }
+            return CGRect(dictionaryRepresentation: bounds as CFDictionary)
+        }
+    }
+}
+
 /// The mouse, the windows, the screen and the clock, as the snapper needs
 /// them. The real ones are in SnapSurface.swift.
 protocol SnapSurface: AnyObject {

@@ -1026,3 +1026,65 @@ func runSnapTests() {
         expect(surface.lookups == 0 && surface.hidings == 0, "a snapper that is gone does nothing")
     }
 }
+
+// MARK: - What the snapper is told
+
+func runSnapEventTests() {
+    // The numbers macOS has for the kinds of event, the same in AppKit as
+    // in Core Graphics.
+    let kinds: [(CGEventType, SnapEvent.Kind)] = [
+        (.leftMouseDown, .down), (.leftMouseDragged, .dragged), (.leftMouseUp, .up),
+        (.rightMouseDown, .rightDown), (.otherMouseDown, .otherDown), (.flagsChanged, .flagsChanged),
+    ]
+    for (type, kind) in kinds {
+        expect(SnapEvent.Kind(type: UInt(type.rawValue)) == kind, "an event of type \(type.rawValue) is told of as what it is: \(kind)")
+    }
+    expect(SnapEvent.Kind(type: 1) == .down && SnapEvent.Kind(type: 6) == .dragged && SnapEvent.Kind(type: 2) == .up
+        && SnapEvent.Kind(type: 3) == .rightDown && SnapEvent.Kind(type: 25) == .otherDown && SnapEvent.Kind(type: 12) == .flagsChanged,
+           "by the numbers those have")
+    for other in [CGEventType.mouseMoved, .rightMouseUp, .rightMouseDragged, .otherMouseUp, .otherMouseDragged, .scrollWheel, .keyDown] {
+        expect(SnapEvent.Kind(type: UInt(other.rawValue)) == .flagsChanged, "anything else is no doing of a mouse button: \(other.rawValue)")
+    }
+    expect(SnapEvent.Kind(type: 0) == .flagsChanged && SnapEvent.Kind(type: 999) == .flagsChanged && SnapEvent.Kind(type: .max) == .flagsChanged,
+           "nor is a number that stands for no kind of event")
+
+    expect(SnapEvent.Kind.rightDown.saysWhere && SnapEvent.Kind.otherDown.saysWhere,
+           "where another button was pressed is taken from the event")
+    for kind in [SnapEvent.Kind.down, .dragged, .up, .flagsChanged] {
+        expect(!kind.saysWhere, "and of no other event: \(kind)")
+    }
+
+    // The windows on screen, as the window server lists them.
+    func listed(layer: Any?, pid: Any?, _ bounds: Any?) -> [String: Any] {
+        var window: [String: Any] = ["kCGWindowNumber": 1, "kCGWindowAlpha": 1.0]
+        window["kCGWindowLayer"] = layer
+        window["kCGWindowOwnerPID"] = pid
+        window["kCGWindowBounds"] = bounds
+        return window
+    }
+    func bounds(_ x: CGFloat, _ y: CGFloat, _ width: CGFloat, _ height: CGFloat) -> [String: Any] {
+        ["X": x, "Y": y, "Width": width, "Height": height]
+    }
+    expect(kCGWindowLayer as String == "kCGWindowLayer" && kCGWindowOwnerPID as String == "kCGWindowOwnerPID"
+        && kCGWindowBounds as String == "kCGWindowBounds", "the window server's names for what is read")
+    let list: [[String: Any]] = [
+        listed(layer: 25, pid: 7, bounds(0, 0, 1440, 24)),
+        listed(layer: 0, pid: 7, bounds(100, 50, 800, 600)),
+        listed(layer: 0, pid: 8, bounds(0, 0, 500, 500)),
+        listed(layer: NSNumber(value: 0), pid: NSNumber(value: 7), bounds(-300, 40, 640, 480)),
+        listed(layer: 0, pid: 7, nil),
+        listed(layer: 0, pid: 7, "nowhere"),
+        listed(layer: 0, pid: 7, ["X": 1, "Y": 2]),
+        listed(layer: nil, pid: 7, bounds(1, 1, 1, 1)),
+        listed(layer: 0, pid: nil, bounds(2, 2, 2, 2)),
+        listed(layer: 0, pid: "7", bounds(3, 3, 3, 3)),
+        listed(layer: 0, pid: 7, bounds(5, 5, 50, 50)),
+    ]
+    expect(WindowList.frames(of: 7, in: list) == [CGRect(x: 100, y: 50, width: 800, height: 600),
+                                                 CGRect(x: -300, y: 40, width: 640, height: 480), CGRect(x: 5, y: 5, width: 50, height: 50)],
+           "the ordinary windows of a process, front to back, and nothing that is not one: \(WindowList.frames(of: 7, in: list))")
+    expect(WindowList.frames(of: 8, in: list) == [CGRect(x: 0, y: 0, width: 500, height: 500)], "each process has its own")
+    expect(WindowList.frames(of: 9, in: list).isEmpty && WindowList.frames(of: 7, in: []).isEmpty, "and one with none on screen has none")
+    expect(WindowList.frames(of: 0, in: [listed(layer: 0, pid: 0, bounds(0, 0, 9, 9)), listed(layer: 1, pid: 0, bounds(0, 0, 8, 8))])
+        == [CGRect(x: 0, y: 0, width: 9, height: 9)], "only what is in the layer ordinary windows are in")
+}

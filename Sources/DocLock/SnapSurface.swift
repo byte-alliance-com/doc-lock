@@ -85,19 +85,9 @@ final class LiveSnapSurface: SnapSurface {
         guard let handler else { return }
         let mask = otherButtons ? Self.watchedWithOtherButtons : Self.watched
         monitor = NSEvent.addGlobalMonitorForEvents(matching: mask) { event in
-            let kind: SnapEvent.Kind
-            switch event.type {
-            case .leftMouseDown: kind = .down
-            case .leftMouseDragged: kind = .dragged
-            case .leftMouseUp: kind = .up
-            case .rightMouseDown: kind = .rightDown
-            case .otherMouseDown: kind = .otherDown
-            default: kind = .flagsChanged
-            }
-            // Where a button was pressed matters to the point: the window
-            // macOS lets go of then stays where the pointer was just then.
-            let pressed = kind == .rightDown || kind == .otherDown
-            handler(SnapEvent(kind: kind, flags: event.modifierFlags.rawValue, pointer: pressed ? event.cgEvent?.location : nil))
+            let kind = SnapEvent.Kind(type: event.type.rawValue)
+            handler(SnapEvent(kind: kind, flags: event.modifierFlags.rawValue,
+                              pointer: kind.saysWhere ? event.cgEvent?.location : nil))
         }
     }
 
@@ -267,13 +257,7 @@ final class LiveSnapSurface: SnapSurface {
         guard AXUIElementGetPid(window, &pid) == .success else { return [] }
         let options: CGWindowListOption = [.optionOnScreenOnly, .excludeDesktopElements]
         guard let list = CGWindowListCopyWindowInfo(options, kCGNullWindowID) as NSArray? as? [[String: Any]] else { return [] }
-        return list.compactMap { info in
-            // Layer 0 is where ordinary windows are.
-            guard (info[kCGWindowLayer as String] as? Int) == 0,
-                  (info[kCGWindowOwnerPID as String] as? Int) == Int(pid),
-                  let bounds = info[kCGWindowBounds as String] as? NSDictionary else { return nil }
-            return CGRect(dictionaryRepresentation: bounds as CFDictionary)
-        }
+        return WindowList.frames(of: Int(pid), in: list)
     }
 
     /// An app that animates every change of frame would have the window

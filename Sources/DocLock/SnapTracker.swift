@@ -57,6 +57,30 @@ struct SnapEvent: Equatable {
     var pointer: CGPoint? = nil
 }
 
+extension SnapEvent.Kind {
+    /// What an event of this type is to the snapper. `type` is the number
+    /// macOS has for a kind of event, which is the same in AppKit as in
+    /// Core Graphics. Of what the snapper is shown, whatever is not one of
+    /// these doings of a mouse button is a change of the modifier keys.
+    init(type: UInt) {
+        switch CGEventType(rawValue: UInt32(truncatingIfNeeded: type)) {
+        case .leftMouseDown?: self = .down
+        case .leftMouseDragged?: self = .dragged
+        case .leftMouseUp?: self = .up
+        case .rightMouseDown?: self = .rightDown
+        case .otherMouseDown?: self = .otherDown
+        default: self = .flagsChanged
+        }
+    }
+
+    /// Whether where the pointer was is taken from the event itself. Where
+    /// another button was pressed matters to the point: the window macOS
+    /// lets go of then stays where the pointer was just then.
+    var saysWhere: Bool {
+        self == .rightDown || self == .otherDown
+    }
+}
+
 /// The zones drawn over the displays during a drag, and the place a window
 /// dropped now would fill.
 struct SnapShowing: Equatable {

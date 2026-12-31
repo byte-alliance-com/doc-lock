@@ -1426,3 +1426,13 @@ func runKeeperTests() {
         expect(bench.later.isEmpty, "nor does one that went while the push was under way")
     }
 }
+
+// MARK: - The menu bar icon
+
+func runIndicatorTests() {
+    // The names build.sh gives the pictures it makes for the menu bar, and
+    // symbols macOS has, for where a picture is missing.
+    expect(DockKeeper.Indicator.locked.artwork == ("MenuLocked", "lock.display"), "a locked Dock has its picture")
+    expect(DockKeeper.Indicator.unlocked.artwork == ("MenuUnlocked", "lock.open.display"), "and one that is not held")
+    expect(DockKeeper.Indicator.attention.artwork == ("MenuAttention", "exclamationmark.lock"), "and one that needs the person")
+}

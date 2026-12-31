@@ -104,6 +104,16 @@ final class DockKeeper {
         case unlocked
         /// The person has to do something.
         case attention
+
+        /// The picture for it in the menu bar: the name of the artwork that
+        /// comes with Doc Lock, and of the system symbol to fall back on.
+        var artwork: (name: String, fallback: String) {
+            switch self {
+            case .locked: return ("MenuLocked", "lock.display")
+            case .unlocked: return ("MenuUnlocked", "lock.open.display")
+            case .attention: return ("MenuAttention", "exclamationmark.lock")
+            }
+        }
     }
 
     /// How many quick checks a Dock that cannot be found gets before slow ones.
