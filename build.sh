@@ -94,7 +94,7 @@ NOTARY_PROFILE="${NOTARY_PROFILE:-doclock-notary}"
 # hyphen and the closing brace, and commit that. Or name it for one run:
 #
 #   RELEASE_TEAM=<team> ./build.sh dist
-RELEASE_TEAM="${RELEASE_TEAM:-}"
+RELEASE_TEAM="${RELEASE_TEAM:-7ZG27VLRTS}"
 
 # Prints the name of the certificate behind a signing identity, which may be
 # given as a hash or as part of a name. Prints nothing if it is not found.
